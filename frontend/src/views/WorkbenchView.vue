@@ -1,11 +1,23 @@
 <template>
-  <section class="page" :data-module="meta.key">
+  <section v-if="edgeReviewCode" class="page-shell" data-testid="common-edge-shell">
+    <CommonEdgeView :review-code="edgeReviewCode" @back="closeCommonEdge" />
+  </section>
+  <section v-else class="page" :data-module="meta.key">
     <header class="page-head">
       <div>
         <h2>{{ meta.name }}</h2>
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <button
+          v-if="meta.key === 'review'"
+          class="btn primary"
+          data-testid="open-common-edge"
+          type="button"
+          @click="openCommonEdge()"
+        >
+          共有边核对（对照视图）
+        </button>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -59,6 +71,15 @@
               @click="runAction(action, row)"
             >
               {{ action }}
+            </button>
+            <button
+              v-if="meta.key === 'review'"
+              class="link"
+              type="button"
+              :data-testid="`open-edge-${row.id}`"
+              @click="openCommonEdge(row)"
+            >
+              共边核对
             </button>
           </td>
         </tr>
@@ -127,9 +148,8 @@
     </footer>
   </section>
 </template>
-
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
 
 import {
   createEntry,
@@ -139,10 +159,20 @@ import {
   runAction as applyAction,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
-import { executeAllFlows } from '@/domain/cross-module'
 import type { CrossModuleFlow } from '@/domain/cross-module'
 
 const props = defineProps<{ moduleKey: string }>()
+
+// 共有边核对视图按需加载，不占内业审查首载。
+const CommonEdgeView = defineAsyncComponent(() => import('@/views/CommonEdgeView.vue'))
+
+// 报告提交前的共边采用检查，与对照视图共用同一份按需脚本。
+async function adoptReportEdge(code: string) {
+  const edge = await import('@/domain/common-edge')
+  if (!edge.reportNeedsEdge(code)) return { ok: true, message: '' }
+  return edge.adoptForReport(code, 'J420')
+}
+const edgeReviewCode = shallowRef('')
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -172,7 +202,9 @@ const statusSummary = computed(() =>
 // ----- 跨模块数据流面板 -----
 const allFlows = ref<CrossModuleFlow[]>([])
 
-function refreshCrossModule() {
+// 跨模块分析只在展开面板时按需加载，首载不带上这部分脚本。
+async function refreshCrossModule() {
+  const { executeAllFlows } = await import('@/domain/cross-module')
   allFlows.value = executeAllFlows()
 }
 
@@ -192,7 +224,7 @@ const relevantFlows = computed(() => {
 function toggleCrossModule() {
   showCrossModule.value = !showCrossModule.value
   if (showCrossModule.value && allFlows.value.length === 0) {
-    refreshCrossModule()
+    void refreshCrossModule()
   }
 }
 // ---------------------------
@@ -209,6 +241,16 @@ async function exportRows() {
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
   }
+}
+
+function openCommonEdge(row?: EntryRow) {
+  const code = row ? String(row['登记编号']) : 'REVI-4202'
+  edgeReviewCode.value = code
+}
+
+function closeCommonEdge() {
+  edgeReviewCode.value = ''
+  void reload()
 }
 
 function openCreate() {
@@ -235,6 +277,12 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
+    // 以共边核对为前提的报告，提交时必须真正采用已齐的共边结果。
+    if (meta.key === 'report' && action === '提交报告') {
+      const code = String(row['登记编号'])
+      const adopted = await adoptReportEdge(code)
+      if (!adopted.ok) throw new Error(`报告不能提交：${adopted.message}`)
+    }
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()

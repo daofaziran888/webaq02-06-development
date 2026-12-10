@@ -224,10 +224,10 @@ export function flowBoundaryReviewCheck(): CrossModuleOutput[] {
   const outputs: CrossModuleOutput[] = []
 
   for (const review of reviews) {
-    // 审查结论与相邻宗地关联
+    // 同一图幅下的界址记录即本核对单的核对对象（图420 下 J420 共边两侧四条）
     const relatedBoundaries = boundaries.filter(b =>
-      String(review['图幅编号']).includes(String(b['登记编号']).replace('BOUN-', '')) ||
-      String(review['审查结论']).includes(String(b['相邻宗地']))
+      String(b['界址点号']).startsWith(String(review['图幅编号'])) ||
+      String(b['登记编号']).replace('BOUN-', '') === String(review['登记编号']).replace('REVI-', '')
     )
     if (relatedBoundaries.length > 0) {
       const lengths = relatedBoundaries.map(b => String(b['边长距离']))
